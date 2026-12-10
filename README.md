@@ -70,6 +70,59 @@ The first failure is the running-config fixation: reviewing only the live config
 
 The defender surface here is thin but buildable. Concretely: alert on authentication to device management interfaces from sources outside the declared management subnets (the reachability question becomes a detection rule the moment the allowed-source list exists). Monitor for local-user creation and `enable secret` changes in config diffs -- the persistent-access move after any device compromise, and a one-line diff. Track type-7 and default-community presence as a compliance metric with a burn-down owner, because these are measurable and their count going to zero is the only honest progress report. Alert on SNMP queries from non-management sources: the read-community abuse is invisible to authentication logs but visible as traffic to UDP 161 from the wrong places. Treat TFTP as a protocol that should simply not exist -- any TFTP traffic on a modern estate is a finding, not a flow. And the cheapest highest-yield control in the entire space: daily config collection with diffing into a system the network team actually reads, because every credential lifecycle failure in this topic becomes visible as a diff someone did not expect. Credential hygiene is not a device setting -- it is a lifecycle owned by a named person, and a lifecycle owned by "the template" is owned by nobody.
 
+## The dialectic: the strongest credential defense, argued honestly
+
+The strongest network-device credential posture I have assessed: TACACS+ with per-command authorization; local accounts reduced to one sealed break-glass credential; SNMPv3 authPriv with v2c disabled at the template level; type-9 hashing enforced by config compliance; config backups encrypted in a secret manager; every credential owned and rotation-dated. Against the classic attack set it is genuinely strong: type-7 recovery has nothing to recover, default communities are deleted, the fossil layer is drained. I have lost arguments against estates like this. The bypass evolution runs elsewhere. First, the automation layer: the live secret moved to the Ansible vault password, the NAC API key, the IPAM service account -- a credential store with worse governance than any switch config I have audited. Second, the human layer: per-command authorization is only as strong as the account that logs in, and a phished network admin walks through the best device hygiene in the world. Where it genuinely holds: one config leak stops equaling a fleet; it equals one device, with the rest reachable only through paths that generate authentication events. What it does not do is remove the target -- it moves it from the config to everything that touches the config.
+
+## End-to-end trace: one SNMP community, from config to compromise
+
+One artifact: a v2c read community, "publ1c-ro", set in a 2016 rollout, never touched since.
+
+1. Birth. The commissioning engineer edits the template's placeholder community slightly and applies it to 300 switches. Transition: a credential is born with no owner, no expiry, no record.
+2. Replication. The golden template carries it to every future device; three refresh generations later it exists on 900 nodes. Transition: one secret becomes fleet-wide by construction.
+3. Fossilization. The rollout config lands on TFTP, the server decommissions into a file share, the share is copied into a monitoring tool. Transition: the credential outlives its devices.
+4. Discovery. An attacker with one foothold on the share greps the archives; the string surfaces in seconds. Transition: the shadow store is read with no packet sent to any device.
+5. Use. From a user VLAN, `snmpstatus -v 2c -c publ1c-ro` against the nearest access switch answers. Transition: UDP 161 traffic no authentication log records.
+6. Harvest. A bulkwalk of .1.3.6.1.2.1 returns interfaces, ARP, routes, and the management VLAN addressing. Transition: topology mapped without touching a management protocol.
+7. Pivot. The ARP table names the gateway and the NAC server. Transition: reconnaissance completes unlogged.
+
+Every hop before step 5 was invisible to device telemetry, because the credential was born, replicated, and stolen in the file layer.
+
+## Actor tiers: three budgets, one community string
+
+Script kiddie: runs the default-community list from a pentest distro across the live subnet range; loud UDP scans, whatever answers gets walked. Telemetry: UDP 161 probe volume any flow sensor sees.
+
+Organized intrusion set: never probes. Configs come from a compromised backup server or monitoring platform, credentials are extracted offline, each used exactly once, from a management subnet where the pivot allows, timed with legitimate polling. The tell is the file-share access weeks earlier that nobody correlated.
+
+Advanced / resourced actor: does not need the community. They compromise the network management platform itself -- the system that legitimately holds every credential and pushes configs -- and the fleet obeys. Defenders see a legitimate management session doing legitimate things; the platform's telemetry matters more than any device's.
+
+## Detection engineering: one rule, honest false positives
+
+```yaml
+title: SNMP query from non-management source
+id: 3a7c9e14-52b8-4d0f-9e21-88c4a6b30d77
+status: stable
+logsource:
+  category: network_connection
+  product: zeek
+detection:
+  selection:
+    service: 'snmp'
+    dst_port: 161
+  filter_mgmt:
+    src_subnet|contains:
+      - '10.10.100.0/24'
+      - '10.10.120.0/24'
+  condition: selection and not filter_mgmt
+tags:
+  - attack.t1046
+```
+
+False-positive budget: printers, UPS cards, and voice gateways answering SNMP from user VLANs -- a few dozen reviewed events per week until the asset inventory catches them, then near-silent. I accept the burn-in because the alternative leaves the one protocol that authenticates silently outside detection entirely.
+
+## What I would hunt next
+
+The automation credential layer: every network-automation stack holds a decryptable fleet secret -- vault, access log, and backup path, before auditing another switch. The vendor service layer: support tunnels and call-home credentials, outside every rotation cycle I have seen reviewed. The IPv6 management plane: dual-stack devices whose v6 addresses never made it into the ACLs or the monitoring scope, because the v4 inventory was the inventory.
 **The line I will sign: a network device is a credential vault that forwards packets as a side effect. Inventory its secrets the way you would inventory a domain admin list -- because that is what the config file is.**
 
 ---
