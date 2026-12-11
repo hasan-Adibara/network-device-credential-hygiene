@@ -1,0 +1,26 @@
+# Lab for network-device-credential-hygiene: one IOSv device whose config
+# carries every sin the playbook describes, plus the pipeline that leaks it.
+#
+# One-shot (from this directory):
+#   # 1. paste the fixture config into your lab device (CML/GNS3/EVE-NG)
+#   # 2. export it the way the client's own pipeline would:
+#   docker compose up -d          # TFTP server for the "backup"
+#   docker compose exec tftp sh -c "tftp -r device.conf -g 10.0.0.1 || true"
+#   #    (or just copy the running-config to the TFTP root)
+#   # 3. sweep the shadow store:
+#   python3 ../v5-poc/network-device-credential-hygiene-poc.py device.conf
+#
+# services:
+#   tftp:
+#     image: tftpmirror/tftp-server:latest      # unauthenticated, like most
+#     ports: ["69:69/udp"]
+#     volumes: ["./tftpboot:/var/tftpboot"]
+#
+# The fixture config exercises everything: one type-7 line (the POC decodes
+# it live -- reversible obfuscation, not encryption), an unattributed
+# privilege-15 local account, v2c communities including a write one, and a
+# plaintext IPsec PSK. Lab exercises: (1) run the sweep, decode the type-7
+# line, (2) move every identity to TACACS+/SNMPv3 in the config and watch
+# the findings go to zero, (3) point the sweep at the golden template -- the
+# playbook's claim is that the fleet's credentials live there, not on the
+# device.
